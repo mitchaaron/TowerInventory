@@ -63,29 +63,27 @@ router.get('/day', async (req, res) => {
           (
             SELECT COUNT(*)
             FROM inventory_items i
-            CROSS JOIN inventory_count_types ct
             WHERE i.category_id = c.id
               AND i.is_active = TRUE
-              AND ct.category_id = c.id
-              AND ct.is_active = TRUE
           )::INTEGER AS current_expected_count
         FROM inventory_categories c
         WHERE c.location_id = $1
           AND c.is_active = TRUE
       ),
 
-      saved_categories AS (
+      saved_item_status AS (
         SELECT
           rc.id AS report_category_id,
           rc.source_category_id AS category_id,
           rc.category_name_snapshot,
           rc.category_sort_order_snapshot,
-          rc.expected_value_count,
           rc.last_saved_by,
           rc.last_saved_at,
-          COUNT(rv.id) FILTER (WHERE rv.has_value = TRUE)::INTEGER AS entered_count
+          rv.source_item_id,
+          BOOL_AND(rv.has_value) AS item_complete,
+          BOOL_OR(rv.has_value) AS item_started
         FROM inventory_report_categories rc
-        LEFT JOIN inventory_report_values rv
+        JOIN inventory_report_values rv
           ON rv.report_category_id = rc.id
         WHERE rc.report_id = $2
         GROUP BY
@@ -93,9 +91,34 @@ router.get('/day', async (req, res) => {
           rc.source_category_id,
           rc.category_name_snapshot,
           rc.category_sort_order_snapshot,
-          rc.expected_value_count,
           rc.last_saved_by,
-          rc.last_saved_at
+          rc.last_saved_at,
+          rv.source_item_id
+      ),
+
+      saved_categories AS (
+        SELECT
+          report_category_id,
+          category_id,
+          category_name_snapshot,
+          category_sort_order_snapshot,
+          COUNT(*)::INTEGER AS expected_value_count,
+          COUNT(*) FILTER (
+            WHERE item_complete = TRUE
+          )::INTEGER AS entered_count,
+          COUNT(*) FILTER (
+            WHERE item_started = TRUE
+          )::INTEGER AS started_count,
+          last_saved_by,
+          last_saved_at
+        FROM saved_item_status
+        GROUP BY
+          report_category_id,
+          category_id,
+          category_name_snapshot,
+          category_sort_order_snapshot,
+          last_saved_by,
+          last_saved_at
       ),
 
       combined AS (
@@ -112,6 +135,7 @@ router.get('/day', async (req, res) => {
             cc.current_expected_count
           ) AS expected_count,
           COALESCE(sc.entered_count, 0) AS entered_count,
+          COALESCE(sc.started_count, 0) AS started_count,
           sc.last_saved_by,
           sc.last_saved_at
         FROM current_categories cc
@@ -127,6 +151,7 @@ router.get('/day', async (req, res) => {
           sc.category_sort_order_snapshot AS sort_order,
           sc.expected_value_count AS expected_count,
           sc.entered_count,
+          sc.started_count,
           sc.last_saved_by,
           sc.last_saved_at
         FROM saved_categories sc
@@ -143,7 +168,7 @@ router.get('/day', async (req, res) => {
         expected_count,
         entered_count,
         CASE
-          WHEN entered_count = 0 THEN 'not_started'
+          WHEN started_count = 0 THEN 'not_started'
           WHEN entered_count < expected_count THEN 'incomplete'
           ELSE 'complete'
         END AS status,

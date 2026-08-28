@@ -115,32 +115,37 @@ router.patch('/', async (req, res) => {
           (
             SELECT COUNT(*)
             FROM inventory_items i
-            CROSS JOIN inventory_count_types ct
             WHERE i.category_id = c.id
               AND i.is_active = TRUE
-              AND ct.category_id = c.id
-              AND ct.is_active = TRUE
           )::INTEGER AS current_expected_count
         FROM inventory_categories c
         WHERE c.location_id = $1
           AND c.is_active = TRUE
       ),
 
-      saved_categories AS (
+      saved_item_status AS (
         SELECT
           rc.source_category_id AS category_id,
-          rc.expected_value_count,
-          COUNT(rv.id) FILTER (
-            WHERE rv.has_value = TRUE
-          )::INTEGER AS entered_count
+          rv.source_item_id,
+          BOOL_AND(rv.has_value) AS item_complete
         FROM inventory_report_categories rc
-        LEFT JOIN inventory_report_values rv
+        JOIN inventory_report_values rv
           ON rv.report_category_id = rc.id
         WHERE rc.report_id = $2
         GROUP BY
-          rc.id,
           rc.source_category_id,
-          rc.expected_value_count
+          rv.source_item_id
+      ),
+
+      saved_categories AS (
+        SELECT
+          category_id,
+          COUNT(*)::INTEGER AS expected_value_count,
+          COUNT(*) FILTER (
+            WHERE item_complete = TRUE
+          )::INTEGER AS entered_count
+        FROM saved_item_status
+        GROUP BY category_id
       ),
 
       combined AS (

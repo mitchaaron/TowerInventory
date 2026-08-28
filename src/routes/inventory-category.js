@@ -337,11 +337,21 @@ router.get('/', async (req, res) => {
 
     const itemsById = new Map();
 
-    let enteredCount = 0;
+    const itemCompletion = new Map();
 
     for (const row of rows) {
-      if (row.current_has_value) {
-        enteredCount += 1;
+      if (!itemCompletion.has(row.source_item_id)) {
+        itemCompletion.set(
+          row.source_item_id,
+          true
+        );
+      }
+
+      if (!row.current_has_value) {
+        itemCompletion.set(
+          row.source_item_id,
+          false
+        );
       }
 
       if (!itemsById.has(row.source_item_id)) {
@@ -391,7 +401,12 @@ router.get('/', async (req, res) => {
 
     const items = Array.from(itemsById.values());
 
-    const expectedCount = rows.length;
+    const expectedCount = itemCompletion.size;
+
+    const enteredCount = Array
+      .from(itemCompletion.values())
+      .filter(isComplete => isComplete)
+      .length;
 
     res.json({
       ok: true,

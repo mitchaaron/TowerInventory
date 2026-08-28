@@ -426,13 +426,22 @@ router.post('/', async (req, res) => {
     const progressResult = await client.query(`
       SELECT
         COUNT(*) FILTER (
-          WHERE has_value = TRUE
+          WHERE item_complete = TRUE
         )::INTEGER AS entered,
 
         COUNT(*)::INTEGER AS expected
 
-      FROM inventory_report_values
-      WHERE report_category_id = $1
+      FROM (
+        SELECT
+          source_item_id,
+          BOOL_AND(has_value) AS item_complete
+
+        FROM inventory_report_values
+
+        WHERE report_category_id = $1
+
+        GROUP BY source_item_id
+      ) item_progress
     `, [reportCategoryId]);
 
     await client.query('COMMIT');
